@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>네온 스네이크</title>
+<style>
+  html,body{margin:0;height:100%;background:#05060f;overflow:hidden;font-family:system-ui,"Malgun Gothic",sans-serif;color:#fff}
+  canvas{display:block;margin:0 auto;background:#0a0f2a;touch-action:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const W = 480, H = 720, CELL = 20, TOP = 40, COLS = W / CELL, ROWS = (H - TOP) / CELL; // 24 × 34
+function fit(){
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  cv.width = W; cv.height = H;
+  cv.style.width = W * s + 'px'; cv.style.height = H * s + 'px';
+}
+addEventListener('resize', fit); fit();
+
+// ---------- 입력 ----------
+const DIRS = { ArrowUp: [0,-1], KeyW: [0,-1], ArrowDown: [0,1], KeyS: [0,1], ArrowLeft: [-1,0], KeyA: [-1,0], ArrowRight: [1,0], KeyD: [1,0] };
+addEventListener('keydown', e => {
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
+  if (e.code === 'Escape') { if (state === 'play' && !paused) paused = true; else location.href = 'index.html'; return; }
+  if ((e.code === 'Enter' || e.code === 'Space') && state !== 'play') { start(); return; }
+  if (e.code === 'KeyP' && state === 'play') { paused = !paused; return; }
+  if (DIRS[e.code] && state === 'play') queueDir(DIRS[e.code]);
+});
+// 입력 큐: 한 칸 이동 사이에 두 번 누른 방향도 순서대로 반영, 반대 방향은 무시
+function queueDir(d){
+  const lastDir = queue.length ? queue[queue.length - 1] : dir;
+  if (queue.length >= 3) return;
+  if (d[0] === -lastDir[0] && d[1] === -lastDir[1]) return;
+  if (d[0] === lastDir[0] && d[1] === lastDir[1]) return;
+  queue.push(d);
+}
+let swipe = null;
+cv.addEventListener('pointerdown', e => { if (state !== 'play') { start(); return; } swipe = { x: e.clientX, y: e.clientY }; });
+cv.addEventListener('pointermove', e => {
+  if (!swipe) return;
+  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+  queueDir(Math.abs(dx) > Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)]);
+  swipe = { x: e.clientX, y: e.clientY };
+});
+addEventListener('pointerup', () => swipe = null);
+
+// ---------- 효과음 ----------
+let ac;
+function sfx(freq, dur, type='square', vol=0.06, slide=0){
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.value = freq;
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(20, freq + slide), ac.currentTime + dur);
+    g.gain.value = vol; g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur);
+    o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + dur);
+  } catch(_) {}
+}
+
+// ---------- 상태 ----------
+let state = 'title', paused = false;
+let snake = [], dir = [1,0], queue = [], foods = [], walls = new Set(), parts = [];
+let score = 0, best = 0, level = 1, eaten = 0, grow = 0, tick = 0, t = 0, shake = 0, msg = null;
+try { best = +localStorage.getItem('neonsnake-best') || 0; } catch(_) {}
+const key = (x, y) => x + ',' + y;
+
+function start(){
+  const cx = 8, cy = Math.floor(ROWS / 2);
+  snake = [{x: cx, y: cy}, {x: cx-1, y: cy}, {x: cx-2, y: cy}, {x: cx-3, y: cy}];
+  dir = [1,0]; queue = []; foods = []; walls = new Set(); parts = [];
+  score = 0; level = 1; eaten = 0; grow = 0; tick = 0; paused = false;
+  state = 'play';
+  spawnFood('normal');
+  msg = { text: 'LEVEL 1', life: 90 };
+  sfx(440, 0.3, 'triangle', 0.08, 440);
+}
+function interval(){ return Math.max(4, 10 - Math.floor(eaten / 4) * 0.5 - (level - 1) * 0.5); }
+
+function occupied(x, y){
+  return walls.has(key(x, y)) || snake.some(s => s.x === x && s.y === y) || foods.some(f => f.x === x && f.y === y);
+}
+function freeCell(margin = 0){
+  for (let i = 0; i < 500; i++){
+    const x = margin + Math.floor(Math.random() * (COLS - margin*2)), y = margin + Math.floor(Math.random() * (ROWS - margin*2));
+    const h = snake[0];
+    if (!occupied(x, y) && Math.abs(x - h.x) + Math.abs(y - h.y) > 3) return { x, y };
+  }
+  return null;
+}
+function spawnFood(type){
+  const c = freeCell();
+  if (!c) return;
+  foods.push({ ...c, type, life: type === 'normal' ? Infinity : type === 'gold' ? 360 : 480 });
+}
+function addWalls(){
+  // 레벨마다 짧은 벽 몇 개 추가 (뱀 머리 근처와 진행 방향은 피함)
+  const n = 2 + Math.floor(level / 2);
+  for (let i = 0; i < n; i++){
+    const s = freeCell(2); if (!s) continue;
+    const horiz = Math.random() < 0.5, len = 3 + Math.floor(Math.random() * 4);
+    const h = snake[0];
+    const cells = [];
+    for (let j = 0; j < len; j++){
+      const x = s.x + (horiz ? j : 0), y = s.y + (horiz ? 0 : j);
+      if (x >= COLS || y >= ROWS || occupied(x, y)) break;
+      // 머리 앞쪽 6칸 직선 위에는 두지 않음
+      let ahead = false;
+      for (let k = 1; k <= 6; k++) if (h.x + dir[0]*k === x && h.y + dir[1]*k === y) ahead = true;
+      if (ahead || Math.abs(x - h.x) + Math.abs(y - h.y) < 4) break;
+      cells.push(key(x, y));
+    }
+    cells.forEach(c => walls.add(c));
+  }
+}
+
+function boom(x, y, color, n=14){
+  for (let i = 0; i < n; i++){
+    const a = Math.random()*6.28, s = Math.random()*3 + 1;
+    parts.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s, life: 25 + Math.random()*20, color, size: Math.random()*3+1.5 });
+  }
+}
+const px = c => c * CELL + CELL/2;
+
+// ---------- 업데이트 ----------
+function update(){
+  t++;
+  for (const p of parts){ p.x += p.vx; p.y += p.vy; p.vx *= 0.94; p.vy *= 0.94; p.life--; }
+  parts = parts.filter(p => p.life > 0);
+  if (shake > 0) shake *= 0.85;
+  if (msg && --msg.life <= 0) msg = null;
+  if (state !== 'play' || paused) return;
+
+  // 시간 한정 먹이
+  for (const f of foods) f.life--;
+  foods = foods.filter(f => f.life > 0);
+  if (!foods.some(f => f.type === 'normal')) spawnFood('normal');
+  if (t % 60 === 0){
+    if (!foods.some(f => f.type === 'gold') && Math.random() < 0.12) spawnFood('gold');
+    if (level >= 2 && !foods.some(f => f.type === 'poison') && Math.random() < 0.1) spawnFood('poison');
+  }
+
+  if (++tick < interval()) return;
+  tick = 0;
+  if (queue.length) dir = queue.shift();
+  const h = snake[0];
+  const nx = h.x + dir[0], ny = h.y + dir[1];
+
+  // 충돌: 바깥 벽, 장애물, 내 몸 (꼬리는 이번 턴에 빠지므로 제외)
+  const body = grow > 0 ? snake : snake.slice(0, -1);
+  if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS || walls.has(key(nx, ny)) || body.some(s => s.x === nx && s.y === ny)){
+    return die();
+  }
+  snake.unshift({ x: nx, y: ny });
+  if (grow > 0) grow--; else snake.pop();
+
+  const fi = foods.findIndex(f => f.x === nx && f.y === ny);
+  if (fi >= 0){
+    const f = foods.splice(fi, 1)[0];
+    const fx = px(f.x), fy = TOP + px(f.y);
+    if (f.type === 'normal'){
+      grow += 1; eaten++; score += 10 * level;
+      boom(fx, fy, '#5f8'); sfx(520 + (eaten % 8) * 40, 0.08, 'square', 0.05);
+      spawnFood('normal');
+      if (eaten >= level * 6) levelUp();
+    } else if (f.type === 'gold'){
+      grow += 3; eaten++; score += 100 * level;
+      boom(fx, fy, '#ffdd55', 30); shake = 6; sfx(660, 0.25, 'triangle', 0.08, 660);
+      if (eaten >= level * 6) levelUp();
+    } else {
+      const cut = Math.min(3, snake.length - 3);
+      for (let i = 0; i < cut; i++){ const s = snake.pop(); boom(px(s.x), TOP + px(s.y), '#b06bff', 4); }
+      score = Math.max(0, score - 30);
+      shake = 8; sfx(180, 0.3, 'sawtooth', 0.08, -100);
+    }
+  }
+}
+function levelUp(){
+  level++;
+  addWalls();
+  msg = { text: `LEVEL ${level}`, life: 90 };
+  sfx(523, 0.15, 'triangle', 0.08); setTimeout(() => sfx(784, 0.25, 'triangle', 0.08), 140);
+}
+function die(){
+  state = 'over'; shake = 16;
+  for (const s of snake) boom(px(s.x), TOP + px(s.y), '#5f8', 4);
+  sfx(200, 0.6, 'sawtooth', 0.1, -150);
+  if (score > best){ best = score; try { localStorage.setItem('neonsnake-best', best); } catch(_) {} }
+}
+
+// ---------- 그리기 ----------
+function draw(){
+  ctx.save();
+  if (shake > 0.5) ctx.translate((Math.random()-0.5)*shake, (Math.random()-0.5)*shake);
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#0a0f2a'); g.addColorStop(1, '#101a3a');
+  ctx.fillStyle = g; ctx.fillRect(-20, -20, W+40, H+40);
+  // 격자 점
+  ctx.fillStyle = '#ffffff10';
+  for (let x = 0; x < COLS; x++) for (let y = 0; y < ROWS; y++) ctx.fillRect(x*CELL + CELL/2 - 1, TOP + y*CELL + CELL/2 - 1, 2, 2);
+  ctx.strokeStyle = '#5f8a'; ctx.lineWidth = 2; ctx.strokeRect(1, TOP + 1, W - 2, H - TOP - 2);
+
+  if (state !== 'title'){
+    // 장애물
+    ctx.fillStyle = '#4a5590';
+    for (const w of walls){ const [x, y] = w.split(',').map(Number); ctx.fillRect(x*CELL + 1, TOP + y*CELL + 1, CELL - 2, CELL - 2); }
+    // 먹이
+    for (const f of foods){
+      const c = { normal: '#ff5b7a', gold: '#ffdd55', poison: '#b06bff' }[f.type];
+      const blink = f.life < 90 && Math.floor(f.life / 6) % 2;
+      if (blink) continue;
+      const r = 7 + Math.sin(t * 0.15) * 1.5;
+      ctx.shadowColor = c; ctx.shadowBlur = 14; ctx.fillStyle = c;
+      ctx.beginPath(); ctx.arc(px(f.x), TOP + px(f.y), f.type === 'gold' ? r + 1 : r, 0, 6.283); ctx.fill();
+      ctx.shadowBlur = 0;
+      if (f.type === 'poison'){ ctx.fillStyle = '#000'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('✕', px(f.x), TOP + px(f.y) + 1); }
+    }
+    // 뱀
+    if (state === 'play' || t % 10 < 5){
+      snake.forEach((s, i) => {
+        const k = 1 - i / (snake.length + 6);
+        ctx.fillStyle = i === 0 ? '#c8ffd9' : `hsl(${140 + i * 2}, 90%, ${35 + k * 30}%)`;
+        if (i === 0){ ctx.shadowColor = '#5f8'; ctx.shadowBlur = 16; }
+        const pad = i === 0 ? 1 : 2;
+        ctx.beginPath();
+        ctx.roundRect ? ctx.roundRect(s.x*CELL + pad, TOP + s.y*CELL + pad, CELL - pad*2, CELL - pad*2, 6) : ctx.rect(s.x*CELL + pad, TOP + s.y*CELL + pad, CELL - pad*2, CELL - pad*2);
+        ctx.fill(); ctx.shadowBlur = 0;
+      });
+      // 눈
+      const h = snake[0], ex = px(h.x), ey = TOP + px(h.y);
+      ctx.fillStyle = '#05060f';
+      for (const side of [-1, 1]){
+        ctx.beginPath(); ctx.arc(ex + dir[0]*4 + dir[1]*side*4, ey + dir[1]*4 - dir[0]*side*4, 2.2, 0, 6.283); ctx.fill();
+      }
+    }
+  }
+  for (const p of parts){ ctx.globalAlpha = Math.min(1, p.life/25); ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, p.size, p.size); }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+
+  ctx.textBaseline = 'alphabetic';
+  if (state === 'play'){
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(`점수 ${score.toLocaleString()}`, 12, 27);
+    ctx.textAlign = 'center'; ctx.fillText(`LEVEL ${level}`, W/2, 27);
+    ctx.textAlign = 'right'; ctx.fillText(`길이 ${snake.length}`, W - 12, 27);
+    if (msg){ ctx.globalAlpha = Math.min(1, msg.life / 30); ctx.fillStyle = '#5f8'; ctx.font = 'bold 40px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(msg.text, W/2, H/2); ctx.globalAlpha = 1; }
+    if (paused) center(['일시정지', 'P 키로 계속', 'Esc: 메뉴로'], 36);
+  } else if (state === 'title'){
+    center(['네온 스네이크', '', '이동: 방향키 / WASD (모바일: 스와이프)', '일시정지: P', '',
+      '● 빨강: +1칸   ● 황금: +3칸, 고득점', '● 보라(독): 3칸 줄어듦', '레벨이 오를수록 빨라지고 벽이 생겨요', '',
+      '▶ Enter / 클릭으로 시작', 'Esc: 메뉴로', '', `최고 점수 ${best.toLocaleString()}`], 40);
+  } else {
+    center(['GAME OVER', '', `점수 ${score.toLocaleString()}`, `최고 점수 ${best.toLocaleString()}`, `길이 ${snake.length} · 레벨 ${level}`, '', '▶ Enter / 클릭으로 다시 시작', 'Esc: 메뉴로'], 40);
+  }
+}
+function center(lines, titleSize){
+  ctx.fillStyle = '#000a'; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  const y0 = H/2 - lines.length * 15;
+  lines.forEach((l, i) => {
+    ctx.font = i === 0 ? `bold ${titleSize}px sans-serif` : '17px sans-serif';
+    ctx.fillStyle = i === 0 ? '#5f8' : '#fff';
+    ctx.fillText(l, W/2, y0 + i * 30 + (i ? 14 : 0));
+  });
+}
+
+// ---------- 루프 ----------
+let last = performance.now(), acc = 0;
+function loop(now){
+  acc += Math.min(100, now - last); last = now;
+  while (acc >= 1000/60){ update(); acc -= 1000/60; }
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

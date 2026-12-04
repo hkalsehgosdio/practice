@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>아케이드 3종</title>
+<style>
+  :root{--bg:#05060f;--card:#121636;--line:#2a3170;--text:#eef2ff;--muted:#9aa3d6}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#1a1040,var(--bg) 70%);color:var(--text);
+    font-family:system-ui,"Malgun Gothic",sans-serif;display:flex;flex-direction:column;align-items:center;padding:40px 16px}
+  h1{font-size:44px;margin:0 0 6px;letter-spacing:2px;color:#5bd7ff;text-shadow:0 0 18px #5bd7ff88}
+  .sub{color:var(--muted);margin-bottom:36px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px;width:100%;max-width:900px}
+  a.card{display:block;text-decoration:none;color:inherit;background:var(--card);border:2px solid var(--line);border-radius:16px;
+    padding:22px;transition:transform .15s,border-color .15s,box-shadow .15s}
+  a.card:hover,a.card:focus{transform:translateY(-4px);border-color:var(--c);box-shadow:0 0 24px color-mix(in srgb,var(--c) 40%,transparent);outline:none}
+  .icon{font-size:46px;line-height:1}
+  .num{float:right;color:var(--muted);font-size:13px;border:1px solid var(--line);border-radius:6px;padding:2px 8px}
+  h2{margin:14px 0 6px;color:var(--c)}
+  p{margin:0 0 12px;color:var(--muted);line-height:1.5}
+  .keys{font-size:13px;color:var(--text);opacity:.85}
+  .best{margin-top:14px;font-weight:bold}
+  .hint{margin-top:30px;color:var(--muted);font-size:14px}
+</style>
+</head>
+<body>
+<h1>아케이드 3종</h1>
+<div class="sub">하고 싶은 게임을 골라 보세요</div>
+<div class="grid">
+  <a class="card" href="sky-fighter.html" style="--c:#5bd7ff">
+    <span class="num">1</span><div class="icon">✈️</div>
+    <h2>스카이 파이터</h2>
+    <p>적 편대를 뚫고 보스를 격파하는 세로 슈팅.</p>
+    <div class="keys">방향키 이동 · 자동 사격 · X 폭탄</div>
+    <div class="best" data-key="skyfighter-best">최고 점수 0</div>
+  </a>
+  <a class="card" href="brick-breaker.html" style="--c:#ffa630">
+    <span class="num">2</span><div class="icon">🧱</div>
+    <h2>브릭 블래스트</h2>
+    <p>공을 튕겨 벽돌을 부수는 게임. 아이템과 여러 스테이지.</p>
+    <div class="keys">방향키/마우스 이동 · Space 발사</div>
+    <div class="best" data-key="brickblast-best">최고 점수 0</div>
+  </a>
+  <a class="card" href="snake.html" style="--c:#5f8">
+    <span class="num">3</span><div class="icon">🐍</div>
+    <h2>네온 스네이크</h2>
+    <p>먹이를 먹고 길어지는 뱀. 벽과 내 몸에 부딪히면 끝.</p>
+    <div class="keys">방향키/WASD · 모바일 스와이프</div>
+    <div class="best" data-key="neonsnake-best">최고 점수 0</div>
+  </a>
+</div>
+<div class="hint">숫자키 1 · 2 · 3으로도 바로 시작할 수 있어요 · 게임 중 Esc로 메뉴 복귀</div>
+<script>
+  document.querySelectorAll('.best').forEach(el => {
+    let v = 0; try { v = +localStorage.getItem(el.dataset.key) || 0; } catch(_) {}
+    el.textContent = '최고 점수 ' + v.toLocaleString();
+  });
+  const links = [...document.querySelectorAll('a.card')];
+  addEventListener('keydown', e => { const i = +e.key - 1; if (links[i]) location.href = links[i].href; });
+</script>
+</body>
+</html>
